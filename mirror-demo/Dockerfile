@@ -6,10 +6,12 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY requirements.txt .
+# compose 的构建上下文是 mirror-demo/，依赖清单在 app/ 下
+COPY app/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+# 只把 Flask 应用（app.py / storage.py / templates）放进 /app
+COPY app/ .
 
 RUN mkdir -p /data
 VOLUME ["/data"]

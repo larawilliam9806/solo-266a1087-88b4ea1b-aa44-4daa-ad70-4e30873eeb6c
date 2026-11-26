@@ -78,11 +78,43 @@
   #toast.show { display: block; }
   .hint { font-size: 12px; color: var(--muted); line-height: 1.6; margin-top: 8px; }
   .hint code { color: var(--amber); }
+  .bk-grid { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+  @media (max-width: 980px) { .bk-grid { grid-template-columns: 1fr; } }
+  .bk-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .bk-actions button, .bk-actions .btn-link { flex: 1; min-width: 120px; text-align: center; }
+  a.btn-link {
+    display: inline-block; text-decoration: none; cursor: pointer;
+    border-radius: 6px; padding: 9px 14px; font-size: 13px; font-weight: 600;
+  }
+  .pbar {
+    height: 10px; border-radius: 999px; background: #0b1220;
+    border: 1px solid var(--line); overflow: hidden; margin: 8px 0 12px;
+  }
+  .pbar > div {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--blue), #22d3ee);
+    transition: width .25s ease;
+  }
+  .pbar.success > div { background: var(--green); }
+  .pbar.failed > div, .pbar.aborted > div { background: var(--red); }
+  .err-text { color: var(--red) !important; font-weight: 600; }
+  .ok-text { color: var(--green) !important; }
+  .tag-exported { background: rgba(34,197,94,.15); color: var(--green); }
+  .tag-exporting { background: rgba(56,189,248,.2); color: var(--blue); }
+  .tag-staged { background: rgba(245,158,11,.25); color: var(--amber); border: 1px solid var(--amber); }
+  .tag-bkwait { background: rgba(148,163,184,.12); color: var(--muted); }
+  tr.bstaged td { background: rgba(245,158,11,.10); }
+  .entry-link { color: var(--blue); text-decoration: none; border: 1px solid var(--blue);
+    border-radius: 999px; padding: 2px 12px; font-size: 12px; margin-left: 10px; }
+  .entry-link:hover { background: rgba(56,189,248,.12); }
+  .mono { font-family: ui-monospace, monospace; }
 </style>
 </head>
 <body>
 <h1>镜像卷掉盘在线补写演练</h1>
-<div class="sub">两份本地定长块文件模拟主/副镜像盘 · 写入先确认主盘，副盘后台在线补写 · 数据持久化在 <code>/data</code></div>
+<div class="sub">两份本地定长块文件模拟主/副镜像盘 · 写入先确认主盘，副盘后台在线补写 · 数据持久化在 <code>/data</code>
+  <a class="entry-link" href="#backupPanel" data-testid="backup-entry">在线备份入口 ↓</a>
+</div>
 
 <div class="grid">
   <div>
@@ -101,7 +133,7 @@
         <button class="btn-red" id="btnDisconnect" style="flex:1">断开副盘</button>
         <button class="btn-green" id="btnReconnect" style="flex:1">重接副盘</button>
       </div>
-      <label>补写每块延迟（毫秒，0=不调慢，最大 60000）</label>
+      <label for="delayInput">补写每块延迟（毫秒，0=不调慢，最大 60000）</label>
       <div class="row">
         <div class="field"><input id="delayInput" type="number" min="0" max="60000" value="0"></div>
         <button class="btn-amber" id="btnDelay">应用延迟</button>
@@ -114,13 +146,13 @@
     <div class="panel">
       <h2>③ 按块号读写</h2>
       <div class="row">
-        <div class="field"><label>块号</label><input id="blkIndex" type="number" min="0" placeholder="0..15"></div>
-        <div class="field"><label>读取目标</label>
+        <div class="field"><label for="blkIndex">块号</label><input id="blkIndex" type="number" min="0" placeholder="0..15"></div>
+        <div class="field"><label for="blkTarget">读取目标</label>
           <select id="blkTarget"><option value="primary">主盘</option><option value="secondary">副盘（追平后可读）</option></select>
         </div>
       </div>
       <div class="row">
-        <div class="field"><label>写入内容（≤ 64 字节，写主盘并立即确认）</label><input id="blkData" type="text" placeholder="例如 order-42 v1"></div>
+        <div class="field"><label for="blkData">写入内容（≤ 64 字节，写主盘并立即确认）</label><input id="blkData" type="text" placeholder="例如 order-42 v1"></div>
       </div>
       <div class="row">
         <button class="btn-blue" id="btnWrite" style="flex:1">写主盘</button>
@@ -132,15 +164,63 @@
 
   <div>
     <div class="panel" style="margin-bottom:16px">
-      <h2>④ 块视图（黄色=待补，蓝色=正在补写）</h2>
+      <h2>④ 块视图（黄色=待补 / 旧块暂存，蓝色=正在补写或导出）</h2>
       <table>
-        <thead><tr><th>块号</th><th>序号</th><th>主盘内容</th><th>副盘内容</th><th>状态</th></tr></thead>
+        <thead><tr><th>块号</th><th>序号</th><th>主盘内容</th><th>副盘内容</th><th>镜像同步</th><th>备份快照</th></tr></thead>
         <tbody id="blkBody"></tbody>
       </table>
     </div>
     <div class="panel">
       <h2>⑤ 事件日志</h2>
       <div id="logs"></div>
+    </div>
+  </div>
+</div>
+
+<div class="panel" id="backupPanel" data-testid="backup-panel" style="margin-top:16px">
+  <h2>⑥ 在线备份（受理时主盘快照 · 逐块导出 · 旧块改写前暂存）</h2>
+  <div class="bk-grid">
+    <div>
+      <div class="row">
+        <div class="field">
+          <label for="backupDelayInput">每块的导出延迟</label>
+          <input id="backupDelayInput" data-testid="backup-delay-input"
+                 type="number" min="0" max="60000" step="100" value="0">
+          <div class="hint">毫秒（0–60000），只拖慢备份导出，主盘写入照常确认。</div>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="backupLimitInput">旧块暂存上限</label>
+          <input id="backupLimitInput" data-testid="backup-limit-input"
+                 type="number" min="0" max="16" step="1" value="16">
+          <div class="hint">最多留住多少个“受理后、导出前被改写”的旧块；同一块反复改写只占一个名额。超出上限的写入会终止本轮备份。</div>
+        </div>
+      </div>
+      <div class="bk-actions">
+        <button class="btn-blue" id="btnBackupStart" data-testid="backup-start-btn">启动备份</button>
+        <button class="btn-amber" id="btnBackupAbort" data-testid="backup-abort-btn" disabled>中止备份</button>
+      </div>
+      <div class="bk-actions" style="margin-top:8px">
+        <button class="btn-green" id="btnDownloadImage" data-testid="backup-download-btn">下载镜像</button>
+        <a class="btn-link btn-ghost" id="backupDownloadLink" data-testid="backup-download"
+           href="/api/backup/download" download="mirror-image.img"
+           aria-label="下载镜像" title="下载镜像文件">镜像下载地址</a>
+      </div>
+      <div class="hint">一次只跑一轮，按块号 0→15 逐块导出，启动时不预拷贝整盘。整卷成功后才会替换可下载镜像；失败或重置均保留上一版。</div>
+    </div>
+
+    <div>
+      <div class="stat"><span>备份状态</span><span id="backupStatus" data-testid="backup-status">-</span></div>
+      <div class="stat"><span>导出进度</span><span id="backupProgressText" data-testid="backup-progress">-</span></div>
+      <div class="pbar" id="backupProgressBarWrap" role="progressbar"
+           aria-valuemin="0" aria-valuemax="16" aria-valuenow="0"
+           aria-label="备份导出进度"><div id="backupProgressBar" data-testid="backup-progress-bar"></div></div>
+      <div class="stat"><span>当前导出块</span><span id="backupCurrent" data-testid="backup-current">-</span></div>
+      <div class="stat"><span>旧块暂存</span><span id="backupStaged" data-testid="backup-staged">-</span></div>
+      <div class="stat"><span>受理 / 结束时间</span><span id="backupTimes" class="mono">-</span></div>
+      <div class="stat"><span>可下载镜像</span><span id="backupImage" data-testid="backup-image">-</span></div>
+      <div class="stat"><span>失败原因</span><span id="backupError" data-testid="backup-error" style="text-align:right;max-width:70%">-</span></div>
     </div>
   </div>
 </div>
@@ -190,6 +270,7 @@ function render(s) {
   document.getElementById('btnReconnect').disabled = s.secondary_online;
 
   const body = document.getElementById('blkBody');
+  const bkStatus = s.backup ? s.backup.status : 'idle';
   body.innerHTML = s.blocks.map(b => {
     let tag;
     if (!s.secondary_online) tag = '<span class="tag tag-offline">副盘离线</span>';
@@ -198,12 +279,33 @@ function render(s) {
     else if (b.secondary === b.primary) tag = '<span class="tag tag-synced">一致</span>';
     else tag = '<span class="tag tag-stale">副盘滞后</span>';
     const sec = s.secondary_online ? esc(b.secondary) : '<span style="color:var(--muted)">— 离线 —</span>';
-    return `<tr class="${b.syncing ? 'syncing' : (b.pending ? 'pending' : '')}">
+
+    let bkTag;
+    if (bkStatus === 'idle') {
+      bkTag = '<span class="tag tag-bkwait">未启动</span>';
+    } else if (b.backup_exporting) {
+      bkTag = '<span class="tag tag-exporting">导出中…</span>';
+    } else if (b.backup_staged) {
+      bkTag = '<span class="tag tag-staged">旧块已暂存</span>';
+    } else if (b.backup_exported) {
+      bkTag = '<span class="tag tag-exported">已导出</span>';
+    } else {
+      bkTag = '<span class="tag tag-bkwait">待导出</span>';
+    }
+
+    const rowCls = [
+      b.syncing ? 'syncing' : (b.pending ? 'pending' : ''),
+      b.backup_staged ? 'bstaged' : '',
+    ].filter(Boolean).join(' ');
+    return `<tr class="${rowCls}">
       <td>${b.index}</td><td>${b.seq}</td>
       <td class="cell" title="${esc(b.primary)}">${esc(b.primary)}</td>
       <td class="cell" title="${esc(b.secondary ?? '')}">${sec}</td>
-      <td>${tag}</td></tr>`;
+      <td>${tag}</td>
+      <td>${bkTag}</td></tr>`;
   }).join('');
+
+  renderBackup(s);
 
   const logs = document.getElementById('logs');
   logs.innerHTML = s.logs.slice().reverse().map(l =>
@@ -213,6 +315,70 @@ function render(s) {
   hint.innerHTML = s.caught_up
     ? '副盘已追平：从副盘读到的就是该块已确认的最新写入。'
     : '副盘' + (s.secondary_online ? '尚未追平（待补 ' + s.pending.length + ' 块）' : '处于离线状态') + '，此时读副盘会被拒绝。';
+}
+
+const BK_BADGE = {
+  idle:      ['<span class="badge ok">未开始 / 可启动</span>', ''],
+  running:   ['<span class="badge sync">备份导出中…</span>', 'running'],
+  success:   ['<span class="badge on">整卷备份成功 · 镜像已替换</span>', 'success'],
+  failed:    ['<span class="badge off">备份失败 · 已终止</span>', 'failed'],
+  aborted:   ['<span class="badge off">备份已中止</span>', 'aborted'],
+};
+
+function renderBackup(s) {
+  const b = s.backup || {};
+  const status = b.status || s.backup_status || 'idle';
+  const [badgeHtml, barCls] = BK_BADGE[status] || BK_BADGE.idle;
+  document.getElementById('backupStatus').innerHTML =
+    badgeHtml + (b.run_id ? ` <span style="color:var(--muted);font-size:12px">#${b.run_id}</span>` : '');
+
+  const exported = b.exported_blocks ?? s.backup_exported ?? 0;
+  const total = b.total_blocks ?? s.backup_total ?? 16;
+  const percent = b.percent ?? s.backup_percent ?? 0;
+  document.getElementById('backupProgressText').textContent =
+    `已导出 ${exported} / ${total} 块（${percent}%）`;
+  const barWrap = document.getElementById('backupProgressBarWrap');
+  barWrap.className = 'pbar ' + (barCls || '');
+  barWrap.setAttribute('aria-valuenow', String(exported));
+  document.getElementById('backupProgressBar').style.width = percent + '%';
+
+  const cur = b.current_block ?? s.backup_current_block ?? -1;
+  document.getElementById('backupCurrent').textContent =
+    cur >= 0 ? '正在导出块 ' + cur : (status === 'running' ? '等待下一块…' : '空闲');
+
+  const stagedCount = b.staged_count ?? s.backup_staged_count ?? 0;
+  const limit = b.staging_limit ?? s.backup_staging_limit ?? '-';
+  const stagedBlocks = b.staged_blocks || s.backup_staged_blocks || [];
+  const stagedEl = document.getElementById('backupStaged');
+  stagedEl.innerHTML = `${stagedCount} / 上限 ${limit} 块` +
+    (stagedBlocks.length ? ` <span style="color:var(--amber)">[${stagedBlocks.join(', ')}]</span>` : '');
+
+  document.getElementById('backupTimes').textContent =
+    (b.started_at || '—') + ' → ' + (b.finished_at || (status === 'running' ? '进行中' : '—'));
+
+  const img = b.image || {};
+  const sizeTxt = (img.size ?? null) !== null && img.size !== undefined ? `${img.size} 字节` : '大小未知';
+  const sourceTxt = img.source === 'backup' ? '在线备份快照'
+    : (img.source === 'initial' ? '初始镜像' : (img.source === 'primary-baseline' ? '主盘基线' : (img.source || '')));
+  document.getElementById('backupImage').innerHTML =
+    `<a href="/api/backup/download" style="color:var(--blue)">mirror-image.img</a>` +
+    ` <span style="color:var(--muted)">（${sizeTxt}，${sourceTxt}，更新于 ${img.updated_at || '—'}）</span>`;
+
+  const err = b.error || s.backup_error;
+  const errEl = document.getElementById('backupError');
+  if (err) {
+    errEl.textContent = err;
+    errEl.className = 'err-text';
+    errEl.title = err;
+  } else {
+    errEl.textContent = '无';
+    errEl.className = '';
+    errEl.style.color = 'var(--muted)';
+  }
+
+  const running = status === 'running';
+  document.getElementById('btnBackupStart').disabled = running;
+  document.getElementById('btnBackupAbort').disabled = !running;
 }
 
 async function refresh() {
@@ -235,16 +401,55 @@ document.getElementById('btnDelay').onclick = async () => {
   } catch (e) { toast(e.message, true); }
 };
 document.getElementById('btnReset').onclick = async () => {
-  if (!confirm('确认重置演练？两盘数据将重新初始化。')) return;
-  try { await api('/api/reset'); toast('已重置'); refresh(); }
+  if (!confirm('确认重置演练？两盘数据将重新初始化，在途在线备份也会被中止。')) return;
+  try { await api('/api/reset'); toast('已重置，在途备份已中止'); refresh(); }
   catch (e) { toast(e.message, true); }
+};
+document.getElementById('btnBackupStart').onclick = async () => {
+  const delayRaw = document.getElementById('backupDelayInput').value;
+  const limitRaw = document.getElementById('backupLimitInput').value;
+  const delay_ms = parseInt(delayRaw, 10);
+  const staging_limit = parseInt(limitRaw, 10);
+  if (!Number.isFinite(delay_ms) || delay_ms < 0 || delay_ms > 60000) {
+    toast('每块的导出延迟必须是 0..60000 的整数毫秒', true); return;
+  }
+  if (!Number.isFinite(staging_limit) || staging_limit < 0) {
+    toast('旧块暂存上限必须是非负整数', true); return;
+  }
+  const startBtn = document.getElementById('btnBackupStart');
+  startBtn.disabled = true; // 立即防重复提交；最终状态以轮询 render 为准
+  try {
+    await api('/api/backup/start', {delay_ms, staging_limit});
+    toast('备份已受理：从块 0 开始逐块导出，启动时不预拷贝整盘');
+    await refresh();
+  } catch (e) {
+    toast(e.message, true);
+    await refresh(); // 例如已有一轮在跑：恢复按钮可点状态
+  }
+};
+document.getElementById('btnBackupAbort').onclick = async () => {
+  try { await api('/api/backup/abort', {}); toast('已请求中止本轮备份'); refresh(); }
+  catch (e) { toast(e.message, true); }
+};
+document.getElementById('btnDownloadImage').onclick = () => {
+  // 用临时 a[download] 触发，保证 Playwright / 浏览器都产生标准下载
+  const a = document.createElement('a');
+  a.href = '/api/backup/download';
+  a.download = 'mirror-image.img';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 };
 document.getElementById('btnWrite').onclick = async () => {
   try {
     const index = parseInt(document.getElementById('blkIndex').value, 10);
     const data = document.getElementById('blkData').value;
     const r = await api('/api/write', {index, data});
-    toast('主盘已确认块 ' + r.index + ' 写入（序号 ' + r.seq + '）');
+    if (r.backup_aborted) {
+      toast(`主盘已确认块 ${r.index} 写入（序号 ${r.seq}），但暂存块数将超过上限 ${r.backup_staging_limit}，本轮备份已终止`, true);
+    } else {
+      toast('主盘已确认块 ' + r.index + ' 写入（序号 ' + r.seq + '）');
+    }
     refresh();
   } catch (e) { toast(e.message, true); }
 };
